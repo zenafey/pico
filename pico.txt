@@ -1,0 +1,761 @@
+# Полный туториал по оптимизации VR проекта Unity (URP) для Pico 4
+
+## Содержание
+1. [Настройка проекта и целевые показатели](#1-настройка-проекта)
+2. [Оптимизация освещения и Lightmapping](#2-оптимизация-освещения)
+3. [Пост-обработка (Post-Processing)](#3-пост-обработка)
+4. [Оптимизация 3D моделей и LOD](#4-оптимизация-3d-моделей)
+5. [Оптимизация материалов](#5-оптимизация-материалов)
+6. [Статические объекты и Occlusion Culling](#6-статические-объекты)
+7. [Оптимизация физики и коллайдеров](#7-оптимизация-физики)
+8. [Световые пробы (Light Probes)](#8-световые-пробы)
+9. [Организация проекта](#9-организация-проекта)
+10. [Профилирование и контроль производительности](#10-профилирование)
+
+---
+
+## 1. Настройка проекта и целевые показатели
+
+### 1.1 Целевые метрики для Pico 4
+- FPS: минимум 60 FPS (рекомендуется 72 FPS для Pico 4)
+- Draw Calls: максимум 10,000 (стремитесь к 500-1500 для VR)
+- Треугольники: 500k-1M на сцену
+- Батчинг: максимизировать количество батчей
+
+### 1.2 Настройка URP Asset
+
+Шаг 1: Найдите URP Asset
+Assets → Settings → UniversalRenderPipelineAsset
+
+Шаг 2: Оптимальные настройки для Pico 4
+Quality Settings:
+- HDR: Off (VR не требует)
+- MSAA: 2x или Off (используйте FXAA вместо этого)
+- Render Scale: 1.0 (можно снизить до 0.85 для производительности)
+
+Lighting:
+- Main Light: Per Pixel
+- Additional Lights: Off или Per Vertex
+- Max Additional Lights: 0-2
+- Cast Shadows: Off для дополнительных источников
+
+Shadows:
+- Max Distance: 20-30m
+- Cascade Count: 2
+- Soft Shadows: Off
+
+Post-Processing:
+- Enabled: Yes (только необходимые эффекты)
+
+### 1.3 Player Settings для Pico 4
+
+File → Build Settings → Player Settings
+
+XR Settings:
+- Stereo Rendering Mode: Multiview (критично для производительности!)
+- Texture Quality: Medium
+
+Other Settings:
+- Color Space: Linear
+- Auto Graphics API: Off
+- Graphics APIs: OpenGL ES3 или Vulkan
+- Multithreaded Rendering: On
+- Optimize Mesh Data: On
+- Vertex Compression: Everything
+
+Quality Settings (Edit → Project Settings → Quality):
+- V Sync Count: Don't Sync (в VR управляется гарнитурой)
+- Texture Quality: Medium
+- Pixel Light Count: 1-2
+- Shadow Resolution: Low или Medium
+
+---
+
+## 2. Оптимизация освещения и Lightmapping
+
+### 2.1 Типы освещения для VR
+
+Избегайте realtime освещения! Для Pico 4 используйте:
+- Baked (запечённое) - основное освещение
+- Mixed - только для критичных динамических объектов
+
+### 2.2 Настройка Lightmapping
+
+Шаг 1: Откройте Lighting Window
+Window → Rendering → Lighting
+
+Шаг 2: Scene Tab настройки
+
+Realtime Lighting:
+  Realtime Global Illumination: Off
+
+Mixed Lighting:
+  Baked Global Illumination: On
+  Lighting Mode: Baked Indirect (самый производительный)
+
+Lightmapping Settings:
+  Lightmapper: Progressive GPU (быстрее) или Progressive CPU
+  Direct Samples: 32-64
+  Indirect Samples: 256-512
+  Environment Samples: 128-256
+  Light Probe Sample Multiplier: 4
+  
+  Max Lightmap Size: 2048 (для VR не более!)
+  Compress Lightmaps: On
+  Ambient Occlusion: On
+  Max Distance: 1-2
+  Indirect Resolution: 1-2
+  Lightmap Resolution: 20-40 texels per unit
+  Lightmap Padding: 2
+
+### 2.3 Настройка источников света
+
+Directional Light (солнце)
+Mode: Baked
+Intensity: 1
+Indirect Multiplier: 1
+Shadow Type: No Shadows (тени запекаются)
+
+Point Lights / Spot Lights
+Mode: Baked
+Range: минимально необходимый
+Intensity: оптимизируйте значение
+Shadow Type: No Shadows
+Render Mode: Not Important
+
+Правило: Максимум 1-2 realtime источника света на всю сцену!
+
+### 2.4 Подготовка объектов к Lightmapping
+
+Шаг 1: Выберите все статичные объекты
+
+Шаг 2: В Inspector включите:
+Static Flags:
+☑️ Contribute GI (главное!)
+☑️ Occluder Static
+☑️ Occludee Static
+☑️ Batching Static
+☑️ Reflection Probe Static
+
+Шаг 3: Для каждого MeshRenderer:
+Lighting:
+  Cast Shadows: Off (для мелких объектов)
+  Receive Shadows: On
+  Contribute Global Illumination: On
+  Receive Global Illumination: Lightmaps
+  
+Scale In Lightmap: 0.5-2 (меньше для менее важных объектов)
+
+### 2.5 UV-развёртка для Lightmap
+
+КРИТИЧНО! Все объекты должны иметь второй UV канал.
+
+Автоматическая генерация:
+Выберите 3D модель → Inspector → Model tab
+☑️ Generate Lightmap UVs
+
+Advanced Settings:
+- Hard Angle: 88
+- Pack Margin: 4
+- Angle Error: 8
+- Area Error: 15
+
+Проверка UV:
+Window → Rendering → Lighting → Baked Lightmaps
+Нажмите на объект → увидите UV layout
+
+### 2.6 Запекание Lightmaps
+
+Шаг 1: Настройте сцену по инструкциям выше
+
+Шаг 2: В Lighting Window → нажмите Generate Lighting
+
+Шаг 3: Ждите завершения (может занять от минут до часов)
+
+Шаг 4: Проверка артефактов:
+- Световые швы → увеличьте Lightmap Padding
+- Тёмные пятна → увеличьте Indirect Resolution
+- Шум → увеличьте Direct/Indirect Samples
+- Слишком тёмно → увеличьте Indirect Multiplier у источников
+
+---
+
+## 3. Пост-обработка (Post-Processing)
+
+### 3.1 Создание Post-Processing Profile
+
+Шаг 1: Создайте Volume Profile
+Project Window → ПКМ → Create → Volume Profile
+Назовите: "VR_PostProcess_Profile"
+
+Шаг 2: Добавьте Global Volume на сцену
+Hierarchy → ПКМ → Volume → Global Volume
+
+Inspector:
+  Mode: Global
+  Profile: выберите созданный профиль
+  Priority: 0
+
+### 3.2 Оптимальные эффекты для VR
+
+ВКЛЮЧИТЬ (легковесные):
+
+Tonemapping (обязательно!)
+Mode: Neutral или ACES
+
+Color Adjustments
+Post Exposure: 0-0.5
+Contrast: -10 до 10
+Saturation: -10 до 10
+
+White Balance
+Temperature: -20 до 20
+Tint: -20 до 20
+
+Vignette (осторожно в VR!)
+Intensity: 0.2-0.3 максимум
+Smoothness: 0.4
+
+ИЗБЕГАТЬ (тяжёлые для производительности):
+- ❌ Bloom (очень дорого)
+- ❌ Depth of Field (вызывает motion sickness)
+- ❌ Motion Blur (НИКОГДА в VR!)
+- ❌ Ambient Occlusion realtime (используйте baked)
+- ❌ Screen Space Reflections
+
+### 3.3 Anti-Aliasing для VR
+
+Вариант 1: FXAA (рекомендуется)
+URP Asset → Quality → MSAA: Off
+Camera → Rendering → Anti-aliasing: FXAA
+
+Вариант 2: MSAA 2x
+URP Asset → Quality → MSAA: 2x
+
+---
+
+## 4. Оптимизация 3D моделей и LOD
+
+### 4.1 Требования к полигонажу
+
+Целевые значения для Pico 4:
+- Главные объекты: 5k-15k треугольников
+- Второстепенные: 1k-5k треугольников
+- Фоновые объекты: 300-1k треугольников
+- Мелкие детали: <500 треугольников
+
+### 4.2 Настройка LOD Groups
+
+Шаг 1: Выберите объект → Add Component → LOD Group
+
+Шаг 2: Настройка уровней LOD
+
+LOD 0 (100% - 40%): Полная детализация
+  - Используется при близком просмотре
+  - Оригинальная модель
+
+LOD 1 (40% - 20%): Средняя детализация
+  - ~50% треугольников
+  - Упрощённая модель
+
+LOD 2 (20% - 5%): Низкая детализация
+  - ~25% треугольников
+  - Сильно упрощённая модель
+
+Culled (5% - 0%): Не рендерится
+  - Объект полностью скрыт
+
+Шаг 3: Создание LOD моделей
+
+В Blender:
+1. Выберите модель
+2. Modifiers → Add Modifier → Decimate
+3. Ratio: 0.5 для LOD1, 0.25 для LOD2
+4. Apply modifier
+5. Export → FBX → экспортируйте как LOD1.fbx
+
+В Unity (автоматически):
+Выберите модель → Inspector → Model
+☑️ Generate Colliders: Off
+☑️ Mesh Compression: Medium/High
+
+### 4.3 Оптимизация импортированных моделей
+
+Inspector → Model Tab:
+
+Meshes:
+  Mesh Compression: Medium или High
+  Read/Write Enabled: Off (критично!)
+  Optimize Mesh: On
+  Generate Colliders: Off (добавляйте вручную)
+  
+Normals: Import (если не нужны кастомные → Calculate)
+Tangents: Calculate Mikk T Space
+
+---
+
+## 5. Оптимизация материалов
+
+### 5.1 URP Shader настройки
+
+Используйте Lit Shader с оптимизацией:
+
+Shader: Universal Render Pipeline/Lit
+
+Surface Options:
+  Workflow: Metallic
+  Surface Type: Opaque (прозрачность дорогая!)
+  Render Face: Front (не Both!)
+  
+Surface Inputs:
+  Base Map: максимум 1024x1024 (512x512 для мелких объектов)
+  Metallic Map: объедините с Smoothness в один канал
+  Normal Map: 512x512 максимум (или вообще без него)
+  Emission: избегайте, если не критично
+
+### 5.2 Текстуры - сжатие и размеры
+
+Шаг 1: Выберите текстуру → Inspector
+
+Texture Type: Default
+Texture Shape: 2D
+
+Max Size:
+  - Важные объекты: 1024
+  - Обычные объекты: 512
+  - Мелкие детали: 256
+  - UI: 512-1024
+
+Compression: High Quality (или Normal Quality для Pico 4)
+☑️ Use Crunch Compression (сильное сжатие)
+
+Advanced:
+  ☑️ Generate Mip Maps
+  Filter Mode: Bilinear (не Trilinear)
+  Aniso Level: 1-2
+
+Шаг 2: Применить ко всем платформам
+Override For Android → ☑️
+Max Size: 512 или меньше
+Format: ASTC 6x6 (лучший для Pico 4)
+
+### 5.3 GPU Instancing
+
+Критично для дублирующихся объектов!
+
+Шаг 1: Выберите материал
+
+Inspector:
+☑️ Enable GPU Instancing
+Advanced Options:
+  ☑️ Enable Instancing
+
+Шаг 2: Убедитесь, что объекты:
+- Используют один и тот же материал (не копии!)
+- Используют одну и ту же меш
+- Имеют схожие настройки рендеринга
+
+### 5.4 Атласы текстур
+
+Для множества мелких объектов:
+
+Создание атласа:
+Window → 2D → Sprite Atlas
+
+Создайте новый Atlas
+Добавьте все мелкие текстуры
+Settings:
+  Max Texture Size: 2048
+  Format: ASTC 6x6
+  ☑️ Read/Write Enabled: Off
+
+---
+
+## 6. Статические объекты и Occlusion Culling
+
+### 6.1 Настройка Static Flags
+
+Выберите все неподвижные объекты:
+
+Inspector → Static ▼
+
+☑️ Nothing (снимите все)
+
+Затем выберите нужное:
+☑️ Contribute GI (для lightmapping)
+☑️ Occluder Static (большие объекты)
+☑️ Occludee Static (объекты, которые могут быть скрыты)
+☑️ Batching Static (для батчинга)
+☑️ Reflection Probe Static (если используете пробы)
+
+Правила:
+- Occluder Static: стены, здания, большие объекты >2м
+- Occludee Static: всё, что может быть за окклюдерами
+- Batching Static: все статичные объекты
+
+### 6.2 Occlusion Culling Setup
+
+Шаг 1: Откройте Occlusion Culling Window
+Window → Rendering → Occlusion Culling
+
+Шаг 2: Object Tab
+- Пометьте большие объекты как Occluder Static
+
+Шаг 3: Bake Tab
+Smallest Occluder: 5 (размер мелчайшего окклюдера)
+Smallest Hole: 0.25 (минимальный размер отверстия)
+Backface Threshold: 100 (стандарт)
+
+Нажмите Bake
+
+Шаг 4: Visualization Tab
+- Проверьте, что окклюзия работает правильно
+- Двигайте камеру и смотрите, что скрывается
+
+### 6.3 Проверка Occlusion Culling
+
+В Scene View:
+Выберите камеру
+Scene view → Rendering Mode → Occlusion Culling
+Передвигайте камеру - видимые объекты окрашены цветом
+
+---
+
+## 7. Оптимизация физики и коллайдеров
+
+### 7.1 Избегайте Mesh Collider!
+
+ПЛОХО ❌:
+Mesh Collider (конвексный или нет) = очень дорого
+
+ХОРОШО ✅:
+Box Collider
+Sphere Collider
+Capsule Collider
+Комбинация примитивных коллайдеров
+
+### 7.2 Настройка коллайдеров
+
+Для статичных объектов:
+
+Простые объекты:
+Add Component → Box Collider
+Настройте размер по объекту
+
+Сложные объекты (используйте несколько примитивов):
+Создайте пустой GameObject родителем
+Добавьте несколько Box/Sphere Colliders как дочерние объекты
+Позиционируйте для приблизительного покрытия формы
+
+Mesh Collider (только если необходимо):
+Add Component → Mesh Collider
+☑️ Convex (обязательно для подвижных объектов)
+☐ Cooking Options → Enable Mesh Cleaning: Off
+Inflate Mesh: 0
+
+### 7.3 Physics Settings
+
+Edit → Project Settings → Physics
+
+Default Solver Iterations: 6 (не больше!)
+Default Solver Velocity Iterations: 1
+Bounce Threshold: 2
+Default Contact Offset: 0.01
+Sleep Threshold: 0.005
+Default Max Angular Speed: 7
+
+Layer Collision Matrix:
+  - Отключите ненужные взаимодействия между слоями
+
+### 7.4 Rigidbody оптимизация
+
+Для интерактивных объектов:
+Rigidbody:
+  Mass: минимально необходимая
+  Drag: 0
+  Angular Drag: 0.05
+  ☑️ Use Gravity
+  ☐ Is Kinematic (только для неподвижных)
+  Interpolate: None (или Interpolate для VR контроллеров)
+  Collision Detection: Discrete
+  
+Constraints:
+  - Заморозьте ненужные оси вращения/движения
+
+---
+
+## 8. Световые пробы (Light Probes)
+
+### 8.1 Создание Light Probe Group
+
+Шаг 1: Создайте группу
+Hierarchy → ПКМ → Light → Light Probe Group
+
+Шаг 2: Размещение проб
+
+Общие правила:
+- 1-2 метра друг от друга в игровых зонах
+- Больше проб в местах смены освещения
+- Меньше в однородно освещённых зонах
+- Обязательно в углах и переходах
+
+Редактирование:
+Inspector → Edit Light Probes
+Выберите пробы и передвигайте вручную
+Duplicate: Ctrl+D для копирования
+
+### 8.2 Оптимальное размещение
+
+Вертикальное размещение:
+- На уровне пола
+- На уровне игрока (1.5м для VR)
+- На уровне потолка
+
+Расстояние: 1-2 метра между слоями
+
+Горизонтальное покрытие:
+Сетка 2x2 метра в открытых пространствах
+Более плотная (0.5-1м) в коридорах
+
+### 8.3 Настройка объектов для использования проб
+
+Динамические объекты:
+MeshRenderer → Lighting:
+  Receive Global Illumination: Light Probes
+  Light Probes: Blend Probes
+  Reflection Probes: Blend Probes
+
+---
+
+## 9. Организация проекта
+
+### 9.1 Структура папок
+
+Assets/
+├── Scenes/
+│   ├── Main.unity
+│   └── TestScenes/
+├── Scripts/
+│   ├── Player/
+│   ├── Interaction/
+│   └── Managers/
+├── Materials/
+│   ├── Environment/
+│   ├── Props/
+│   └── Characters/
+├── Models/
+│   ├── Environment/
+│   ├── Props/
+│   └── Characters/
+├── Textures/
+│   ├── Environment/
+│   ├── Props/
+│   └── UI/
+├── Prefabs/
+│   ├── Environment/
+│   ├── Interactive/
+│   └── VR/
+├── Audio/
+│   ├── Music/
+│   ├── SFX/
+│   └── Ambient/
+├── Lightmaps/ (генерируется автоматически)
+└── Settings/
+    ├── URP/
+    └── Input/
+
+### 9.2 Именование ассетов
+
+Префиксы:
+M_  - Materials (M_Wall_Brick)
+T_  - Textures (T_Wall_Brick_D, T_Wall_Brick_N)
+SM_ - Static Meshes (SM_Building_House)
+SK_ - Skeletal Meshes (SK_Character_Player)
+BP_ - Blueprints/Prefabs (BP_InteractableButton)
+FX_ - Effects (FX_Explosion)
+UI_ - UI Elements (UI_MainMenu)
+
+Суффиксы для текстур:
+_D  - Diffuse/Albedo
+_N  - Normal
+_M  - Metallic
+_R  - Roughness
+_AO - Ambient Occlusion
+_E  - Emission
+
+### 9.3 Иерархия сцены
+
+Scene Hierarchy:
+├── === MANAGEMENT ===
+│   ├── GameManager
+│   ├── SceneLoader
+│   └── AudioManager
+├── === LIGHTING ===
+│   ├── Directional Light
+│   ├── Light Probes
+│   └── Reflection Probes
+├── === ENVIRONMENT ===
+│   ├── Ground
+│   ├── Buildings
+│   │   ├── Building_01
+│   │   └── Building_02
+│   └── Props
+├── === INTERACTIVE ===
+│   ├── Doors
+│   ├── Buttons
+│   └── Grabbables
+├── === VR PLAYER ===
+│   ├── XR Origin
+│   ├── Controllers
+│   └── UI
+└── === POST PROCESSING ===
+    └── Global Volume
+
+### 9.4 Очистка проекта
+
+Удаление unused assets:
+1. Assets → Select Unused Assets (плагин или вручную)
+2. Проверьте каждый перед удалением
+3. Delete
+
+Проверка дубликатов:
+1. Поиск одинаковых названий
+2. Проверка одинаковых материалов
+3. Объединение или удаление
+
+---
+
+## 10. Профилирование и контроль производительности
+
+### 10.1 Unity Profiler
+
+Открытие:
+Window → Analysis → Profiler
+
+Build и запуск:
+Build Settings → ☑️ Development Build
+☑️ Autoconnect Profiler
+Build and Run
+
+Ключевые метрики:
+
+CPU Usage:
+Rendering: должен быть <10ms
+Scripts: <5ms
+Physics: <2ms
+GC.Alloc: стремитесь к 0 (garbage collection)
+
+GPU Usage:
+Render Thread: <12ms для 72 FPS
+Draw Calls: <1500 для VR
+Triangles: <500k
+
+Memory:
+Total Reserved: <1.5GB для Pico 4
+GC Allocation: минимизируйте
+
+### 10.2 Frame Debugger
+
+Window → Analysis → Frame Debugger
+
+Использование:
+1. Нажмите Enable
+2. Пройдитесь по каждому draw call
+3. Найдите дорогие операции
+4. Оптимизируйте найденное
+
+### 10.3 Метрики в игре (Display Stats)
+
+Создайте скрипт StatsDisplay.cs:
+
+using UnityEngine;
+using TMPro;
+
+public class StatsDisplay : MonoBehaviour
+{
+    public TextMeshProUGUI statsText;
+    private float deltaTime = 0.0f;
+
+    void Update()
+    {
+        deltaTime += (Time.unscaledDeltaTime - deltaTime) * 0.1f;
+        float fps = 1.0f / deltaTime;
+        
+        statsText.text = string.Format(
+            "FPS: {0:0.}\n" +
+            "Draw Calls: {1}\n" +
+            "Tris: {2}k\n" +
+            "Verts: {3}k",
+            fps,
+            UnityEngine.Rendering.FrameDebuggerUtility.count,
+            (UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(null) / 1024),
+            (UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(null) / 1024)
+        );
+    }
+}
+
+### 10.4 Чек-лист перед финальной сборкой
+
+☑️ Все статичные объекты помечены Static flags
+☑️ Lightmaps запечены без артефактов
+☑️ Light Probes покрывают всю игровую зону
+☑️ Occlusion Culling настроен и работает
+☑️ LOD группы настроены для главных объектов
+☑️ Mesh Collider используется минимально
+☑️ GPU Instancing включен на повторяющихся материалах
+☑️ Текстуры сжаты (ASTC 6x6)
+☑️ Пост-обработка содержит только легковесные эффекты
+☑️ Никаких realtime источников света (максимум 1-2)
+☑️ FPS стабильно >60
+☑️ Draw Calls <1500
+☑️ Нет ошибок в Console
+☑️ Проект структурирован и очищен
+
+### 10.5 Build Settings для Pico 4
+
+File → Build Settings
+
+Platform: Android
+☐ Development Build (для финала)
+Compression Method: LZ4 (быстрее) или LZ4HC (меньше)
+
+Player Settings:
+  Company Name: ваше имя
+  Product Name: название проекта
+  Package Name: com.yourcompany.projectname
+  
+  Minimum API Level: Android 10.0 (API 29)
+  Target API Level: Automatic (Highest Installed)
+  
+  Configuration:
+    Scripting Backend: IL2CPP
+    Target Architectures: ☑️ ARM64
+    
+  Optimization:
+    Managed Stripping Level: High
+    ☑️ Optimize Mesh Data
+
+---
+
+## Финальная проверка
+
+### Тестирование на Pico 4:
+
+1. Сборка APK
+Build Settings → Build
+Установите на Pico 4 через SideQuest/ADB
+
+2. Тестирование производительности:
+- Проверьте FPS в самых нагруженных сценах
+- Убедитесь в отсутствии просадок
+- Проверьте на отсутствие артефактов освещения
+- Проверьте корректную работу LOD
+
+3. Стабильность:
+- Не менее 10 минут непрерывной работы
+- Проверьте все сценарии взаимодействия
+- Нет вылетов или зависаний
+
+---
+
+Поздравляю! Вы выполнили комплексную оптимизацию VR проекта Unity для Pico 4. Если возникнут вопросы по конкретным этапам, буду рад помочь!
